@@ -72,6 +72,7 @@ void DataSet::init()
     _flatNumRows = 0;
 
     _regular = false;
+    _sampleConstraintInteriors = false;
     _maximumError = 0.0;
     _batchSize = 1;
     _batchMaxDist2 = 0.0f;

@@ -43,6 +43,10 @@ int main(int argc, char** argv)
     bool regular = false;
     while (arguments.read("--regular")) { regular = true; }
 
+    // Sample the height field inside constraint areas too, e.g. for a seabed inside water constraints
+    bool sampleConstraintInteriors = false;
+    while (arguments.read("--sample-constraint-interiors")) { sampleConstraintInteriors = true; }
+
     double maximumError = 0.0;
     arguments.read("--maximum-error", maximumError);
 
@@ -278,6 +282,7 @@ int main(int argc, char** argv)
             osg::ref_ptr<vpb::DataSet> dataset = new vpb::DataSet;
 
             dataset->setRegular(regular);
+            dataset->setSampleConstraintInteriors(sampleConstraintInteriors);
             dataset->setMaximumError(maximumError);
             dataset->setBatchSize(batchSize);
             dataset->setBatchMaxDist2(batchMaxDist * batchMaxDist);

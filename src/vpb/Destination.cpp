@@ -2663,6 +2663,30 @@ namespace
         return bestDistanceSq < DBL_MAX;
     }
 
+    // removeBorderVerticesInConstraints() keeps each border's end vertices even inside a
+    // constraint area. They carry the plain terrain height, while the area's own ring and its
+    // border crossings carry the shape file's relative height, so a water area got +0.5 m
+    // spikes at the tile corners. Give them the relative height of the area that wins at the
+    // point (the one listed last), as the neighbouring tiles do for the same shared vertex.
+    inline void applyRelativeHeightToBorderVerticesInConstraints(
+        const std::vector<CDT::V2d<float> > &vertices,
+        std::vector<float> &heights,
+        const std::vector<std::vector<osg::Vec2> > &rings,
+        const std::vector<std::vector<std::vector<osg::Vec2> > > &groupRings,
+        const std::vector<osg::Vec4> &groupBounds,
+        const std::vector<float> &groupRelativeHeights)
+    {
+        if (rings.empty()) return;
+
+        for (size_t i = 0; i < vertices.size() && i < heights.size(); ++i) {
+            if (!insideConstraintRings(vertices[i].x, vertices[i].y, rings)) continue;
+
+            int group = constraintGroupForPoint(vertices[i].x, vertices[i].y, groupRings, groupBounds);
+            if (group >= 0 && (size_t)group < groupRelativeHeights.size())
+                heights[i] += groupRelativeHeights[group];
+        }
+    }
+
     // A terrain-following constraint crossing exists twice, as a constraint vertex and as the
     // border vertex inserted below, and the merge later keeps the constraint one. Both therefore
     // have to be moved onto the terrain here.
@@ -3036,6 +3060,12 @@ osg::Node* DestinationTile::createPolygonal()
             double midX = grid->getOrigin().x()+grid->getXInterval()*((double)(numColumns-1))*0.5;
             double midY = grid->getOrigin().y()+grid->getYInterval()*((double)(numRows-1))*0.5;
             double midZ = grid->getOrigin().z();
+            // Use a tile origin that a float holds exactly. Matrices are often stored as floats (OpenFlight matrix
+            // records, osg::Matrixf), which would otherwise move the whole tile, e.g. 0.18 m at UTM northings around
+            // 6.5e6 where floats have a spacing of 0.5 m. The local vertices are computed from this origin.
+            midX = (double)(float)midX;
+            midY = (double)(float)midY;
+            midZ = (double)(float)midZ;
             _localToWorld.makeTranslate(midX,midY,midZ);
             _worldToLocal.invert(_localToWorld);
             
@@ -3307,6 +3337,8 @@ osg::Node* DestinationTile::createPolygonal()
     std::vector<std::vector<std::vector<osg::Vec2> > > constraintGroupRings;
     std::vector<osg::Vec4> constraintGroupBounds;
     std::vector<std::vector<GLuint> > constraintGroupTriangles;
+    // Each group's shape file relative height (RelativeHeight in the --constraints file).
+    std::vector<float> constraintGroupRelativeHeights;
     // Position of each group's shape file in the --constraints file, used to restore that order below.
     std::vector<int> constraintGroupOrder;
 
@@ -3365,7 +3397,10 @@ osg::Node* DestinationTile::createPolygonal()
 
                     // Crossings just appended belong to this shape file, so they carry its offset.
                     constraintBorderCrossingsRelativeHeight.resize(constraintBorderCrossings.size(), relativeHeight);
-                    constraintRings.insert(constraintRings.end(), rings.begin(), rings.end());
+                    // Rings in constraintRings exclude height samples inside them (and border vertices),
+                    // so leave them out if the interiors should be sampled
+                    if (!_dataSet->getSampleConstraintInteriors())
+                        constraintRings.insert(constraintRings.end(), rings.begin(), rings.end());
 
                     // Keep this shape file's rings as a separate group (in tile-local coords) so
                     // its interior triangles can be collected into a Geode named after the file.
@@ -3378,6 +3413,7 @@ osg::Node* DestinationTile::createPolygonal()
                         constraintGroupRings.push_back(groupRings);
                         constraintGroupBounds.push_back(ringsBounds(groupRings));
                         constraintGroupTriangles.push_back(std::vector<GLuint>());
+                        constraintGroupRelativeHeights.push_back(relativeHeight);
                         constraintGroupOrder.push_back(order);
                     }
                 }
@@ -3397,6 +3433,7 @@ osg::Node* DestinationTile::createPolygonal()
             std::vector<std::string> sortedNames;
             std::vector<std::vector<std::vector<osg::Vec2> > > sortedRings;
             std::vector<osg::Vec4> sortedBounds;
+            std::vector<float> sortedRelativeHeights;
             sortedNames.reserve(permutation.size());
             sortedRings.reserve(permutation.size());
             sortedBounds.reserve(permutation.size());
@@ -3404,10 +3441,12 @@ osg::Node* DestinationTile::createPolygonal()
                 sortedNames.push_back(constraintGroupNames[permutation[g]]);
                 sortedRings.push_back(constraintGroupRings[permutation[g]]);
                 sortedBounds.push_back(constraintGroupBounds[permutation[g]]);
+                sortedRelativeHeights.push_back(constraintGroupRelativeHeights[permutation[g]]);
             }
             constraintGroupNames.swap(sortedNames);
             constraintGroupRings.swap(sortedRings);
             constraintGroupBounds.swap(sortedBounds);
+            constraintGroupRelativeHeights.swap(sortedRelativeHeights);
         }
 
         // Transform the shape-file constraint rings into this tile's local coordinate system so
@@ -3446,6 +3485,16 @@ osg::Node* DestinationTile::createPolygonal()
         removeBorderVerticesInConstraints(rightBorderVertices, rightBorderHeights, localConstraintRings);
         removeBorderVerticesInConstraints(topBorderVertices, topBorderHeights, localConstraintRings);
         removeBorderVerticesInConstraints(leftBorderVertices, leftBorderHeights, localConstraintRings);
+
+        // The end vertices kept above inside a constraint area get its relative height.
+        applyRelativeHeightToBorderVerticesInConstraints(bottomBorderVertices, bottomBorderHeights, localConstraintRings,
+                                                         constraintGroupRings, constraintGroupBounds, constraintGroupRelativeHeights);
+        applyRelativeHeightToBorderVerticesInConstraints(rightBorderVertices, rightBorderHeights, localConstraintRings,
+                                                         constraintGroupRings, constraintGroupBounds, constraintGroupRelativeHeights);
+        applyRelativeHeightToBorderVerticesInConstraints(topBorderVertices, topBorderHeights, localConstraintRings,
+                                                         constraintGroupRings, constraintGroupBounds, constraintGroupRelativeHeights);
+        applyRelativeHeightToBorderVerticesInConstraints(leftBorderVertices, leftBorderHeights, localConstraintRings,
+                                                         constraintGroupRings, constraintGroupBounds, constraintGroupRelativeHeights);
 
         // Create Delaunay constraints for borders
         std::vector<CDT::V2d<float> > borderVertices;

@@ -129,6 +129,12 @@ class VPB_EXPORT DataSet : public BuildOptions, public Logger
         void setRegular(const bool &regular);
         bool getRegular() const { return _regular; }
 
+        // Sample the height field inside constraint areas too (e.g. for a seabed under water constraints),
+        // instead of only using the constraint ring heights there. Constraint edges and the named
+        // constraint Geodes are kept.
+        void setSampleConstraintInteriors(bool sample) { _sampleConstraintInteriors = sample; }
+        bool getSampleConstraintInteriors() const { return _sampleConstraintInteriors; }
+
         void setMaximumError(const double &maximumError);
         double getMaximumError() const { return _maximumError; }
 
@@ -312,6 +318,7 @@ class VPB_EXPORT DataSet : public BuildOptions, public Logger
         unsigned int _flatNumRows;
 
         bool _regular;
+        bool _sampleConstraintInteriors;
         double _maximumError;
         unsigned int _batchSize;
         float _batchMaxDist2;
